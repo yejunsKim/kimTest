@@ -3,7 +3,7 @@ name: Deploy to Ubuntu Server
 on:
   push:
     branches:
-      - main  # main 브랜치에 푸시될 때 트리거
+      - main
 
 jobs:
   build:
@@ -29,34 +29,57 @@ jobs:
     - name: Build with Gradle
       run: ./gradlew build
 
+    # === SSH 키 준비 (개행/권한 보장) ===
     - name: Set SSH key permissions
       run: |
         mkdir -p ~/.ssh
         echo "${{ secrets.SERVER_SSH_KEY }}" > ~/.ssh/id_ed25519
+        sed -i 's/\r$//' ~/.ssh/id_ed25519     # CRLF 제거 (중요)
+        printf '\n' >> ~/.ssh/id_ed25519       # 마지막 개행 보장 (중요)
         chmod 600 ~/.ssh/id_ed25519
 
+    # 에이전트 로드(원문 유지)
     - name: Add SSH key
       uses: webfactory/ssh-agent@v0.5.3
       with:
         ssh-private-key: ${{ secrets.SERVER_SSH_KEY }}
 
-
     - name: Add known_hosts
       run: |
         ssh-keyscan -t ed25519 15.164.96.215 >> ~/.ssh/known_hosts
 
-    #- name: 기존프로세스 종료
-    #  run: |
-    #    kill -9 $(ps -ef | grep devops | grep -v grep | head -n 1 | awk '{print $2}') || true
+    # === 빌드 산출물 자동 탐지 (jar/war 둘 다 커버) ===
+    - name: Find artifact
+      run: |
+        set -e
+        ls -lah build/libs || true
+        ARTIFACT=$(ls build/libs/*.*ar 2>/dev/null | head -n1 || true)
+        if [ -z "$ARTIFACT" ]; then
+          echo "No artifact found under build/libs (jar/war). Check the build output." >&2
+          exit 1
+        fi
+        echo "ARTIFACT=$ARTIFACT" >> $GITHUB_ENV
+        echo "BASENAME=$(basename "$ARTIFACT")" >> $GITHUB_ENV
+        echo "Found: $ARTIFACT"
 
+    # (선택) 원격 폴더 보장
+    - name: Ensure remote dir
+      run: |
+        ssh -i ~/.ssh/id_ed25519 ubuntu@15.164.96.215 'mkdir -p ~/app'
+
+    # === rsync 시 정확한 파일명으로 전송(공백 안전) ===
     - name: Deploy to Server with rsync
-      run: | 
-         rsync -avz -e "ssh -o StrictHostKeyChecking=no" build/libs/*.jar ubuntu@15.164.96.215:~/app
+      run: |
+        rsync -avz -e "ssh -i ~/.ssh/id_ed25519 -o StrictHostKeyChecking=no" \
+          "$ARTIFACT" ubuntu@15.164.96.215:~/app/
 
-
+    # === 실행: 공백/이름과 무관하게 $BASENAME 사용 ===
     - name: Run SSH commands
       run: |
         ssh -i ~/.ssh/id_ed25519 ubuntu@15.164.96.215 << 'EOF'
+          set -e
+          cd ~/app
           pkill -f 'java -jar' || true
-          nohup java -jar ~/app/Spring Boot Justsurviveoffice-0.0.1-SNAPSHOT.jar > log.txt 2>&1 &
+          touch app.log
+          nohup java -jar "~/app/${BASENAME}" >> ~/app/app.log 2>&1 &
         EOF
