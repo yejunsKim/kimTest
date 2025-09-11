@@ -149,7 +149,7 @@
 							</div>
 							<div class="card-body">
 								<h4 class="card-title" style="font-weight: bold; color: #39FF14;">테스트</h4>
-								<p class="card-text" style="color: white;">당신의 성향을 알아보세요!</p>
+								<p class="card-text" style="color: white;">당신의 성향을 알아보세요!!</p>
 							</div>
 						</a>
 					</div>
